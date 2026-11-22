@@ -1,5 +1,5 @@
 <h1>
-  <img alt="Wooosh logo" src="./docs/assets/wooosh-mark.png" width="70" valign="middle">
+  <img alt="Wooosh logo" src="./docs/assets/Wooosh-icon.png" width="70" valign="middle">
   &nbsp;Wooosh
 </h1>
 
