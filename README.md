@@ -1,25 +1,23 @@
-# Wooosh
+<h1>
+  <img alt="Wooosh logo" src="./docs/assets/wooosh-mark.png" width="70" valign="middle">
+  &nbsp;Wooosh
+</h1>
 
 Wooosh is a background macOS app that clears selected system caches through a safety gate.
 
-## Overview
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/wooosh-mark-dark.png">
-  <img alt="Wooosh" src="./docs/assets/wooosh-mark.png" width="72">
-</picture>
-
-![One sweep by Wooosh: 34.01 GB freed across 1347 items in 1.8 seconds, free space from 176.52 GB to 210.53 GB](./docs/assets/sweep.png)
-
 The cleanup engine targets configured system-service caches and regenerable development files. It checks candidate paths, age and open file handles before deleting them.
 
-## Requirements
+<img src="./docs/assets/sweep.png" width="830" alt="One sweep by Wooosh: 34.01 GB freed across 1347 items in 1.8 seconds, free space from 176.52 GB to 210.53 GB">
+
+## Get started
+
+### Requirements
 
 - macOS 14 or newer, as specified in `Wooosh/project.yml`.
 - Full Disk Access for protected cache locations.
 - Xcode, XcodeGen and Developer ID signing to use the release build script.
 
-## Installation
+### Installation
 
 1. Download the current `Wooosh-x.y.z.zip` from [Releases](../../releases)
 2. Unpack it and **drag Wooosh.app into your Applications folder**
@@ -29,7 +27,7 @@ On its first start, Wooosh registers itself as a login item. Removing the app al
 
 The release script supports Developer ID signing and notarization. Check the build result when distributing a locally built package.
 
-### Full Disk Access
+#### Full Disk Access
 
 The app checks whether protected cache locations can be read. If access is blocked, it shows the setup window and sends a notification.
 
@@ -39,7 +37,7 @@ The app checks whether protected cache locations can be read. If access is block
 
 A stable code signature helps retain permissions between updates.
 
-### Build from source
+##### Build from source
 
 Run from the repository root:
 
@@ -54,7 +52,7 @@ Supply your own Apple Developer team ID. The Xcode project is generated from `pr
 
 The release script archives the app, exports it with Developer ID signing and hardened runtime, creates ZIP and DMG packages, and attempts notarization using a local keychain profile.
 
-### Credentials for notarising
+#### Credentials for notarising
 
 Once per machine:
 
@@ -115,7 +113,7 @@ Optional. `~/Library/Application Support/Wooosh/config.json`
 
 Log: `~/Library/Logs/Wooosh/wooosh.log`
 
-## Documentation
+## Next steps
 
 - [Cleanup targets](Wooosh/Sources/Engine/Targets.swift)
 - [Safety gate](Wooosh/Sources/Engine/SafetyGate.swift)
