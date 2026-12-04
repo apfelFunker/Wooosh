@@ -9,7 +9,7 @@ The cleanup engine targets configured system-service caches and regenerable deve
 
 Fresh start keeps macOS from reopening every app that was running at shutdown, hidden ones included, along with all of their windows.
 
-<img src="./docs/assets/window.jpg" width="830" alt="The Wooosh window: disk usage, a day-by-day chart of free space with what Wooosh cleared, the automatic cleanup targets with what each has freed, switches for automatic sweeps and fresh start, and the temporary-files cleanup">
+<img src="./docs/assets/hero.jpg" width="830" alt="Wooosh on a MacBook in front of a red curtain: disk usage, the day-by-day chart of free space and the automatic cleanup targets">
 
 ## Get started
 
