@@ -17,11 +17,24 @@ final class SetupModel: ObservableObject {
     /// Share of the disk in use, 0...1.
     @Published private(set) var diskUsedFraction: Double = 0
     @Published private(set) var diskTotal: String = "—"
+    @Published private(set) var diskUsed: String = "—"
+    @Published private(set) var volumeName: String = "Macintosh HD"
     @Published private(set) var breakdown: [BreakdownRow] = []
 
     @Published private(set) var temporarySize: String?
     @Published private(set) var temporaryAction: ActionState = .idle
     @Published private(set) var sweepAction: ActionState = .idle
+
+    /// Whether the automatic sweeps run.
+    @Published private(set) var automaticEnabled: Bool = true
+
+    /// One entry per calendar day, oldest first, ending today.
+    @Published private(set) var history: [DayPoint] = []
+
+    /// Whether Wooosh keeps macOS from reopening apps after a restart.
+    @Published private(set) var freshStartEnabled: Bool = FreshStart.isEnabled
+    /// What loginwindow would do at the next restart, read back from it.
+    @Published private(set) var macOSReopensApps: Bool = FreshStart.macOSReopensApps
 
     enum ActionState: Equatable {
         case idle
@@ -29,24 +42,29 @@ final class SetupModel: ObservableObject {
         case done(String)
     }
 
+    struct DayPoint: Identifiable {
+        let date: Date
+        let free: Int64?
+        let freed: Int64
+        var id: Date { date }
+    }
+
     struct BreakdownRow: Identifiable {
         let id: String
         let name: String
-        let symbol: String
         let rule: String
         let freed: String
+        let bytes: Int64
+        /// Size against the largest row, 0...1.
+        let share: Double
     }
 
     /// The automatic targets, in the order the window lists them.
-    private static let rows: [(id: String, name: String, symbol: String, rule: String)] = [
-        ("cloudkit.bird", "iCloud Drive transfer copies", "icloud",
-         "Copies older than 2 hours"),
-        ("pasteboard.handoff", "Universal Clipboard archives", "doc.on.clipboard",
-         "Archives older than 1 hour"),
-        ("xcode.devicesupport", "Xcode device support", "hammer",
-         "OS versions unused for 60 days"),
-        (SimulatorCleanup.id, "Orphaned simulators", "iphone",
-         "Simulators whose iOS version is gone"),
+    private static let rows: [(id: String, name: String, rule: String)] = [
+        ("cloudkit.bird", "iCloud Drive copies", "transfer copies older than 2 h"),
+        ("pasteboard.handoff", "Clipboard archives", "Universal Clipboard leftovers older than 1 h"),
+        ("xcode.devicesupport", "Xcode device support", "OS versions unused for 60 days"),
+        (SimulatorCleanup.id, "Orphaned simulators", "simulators whose runtime is gone"),
     ]
 
     private let engine: SweepEngine
@@ -64,14 +82,22 @@ final class SetupModel: ObservableObject {
         let total = Volume.totalBytes()
         freeSpace = free.map(Format.bytes) ?? "—"
         diskTotal = total.map(Format.bytes) ?? "—"
+        if let free, let total { diskUsed = Format.bytes(max(0, total - free)) }
+        volumeName = Volume.name ?? "Macintosh HD"
         if let free, let total, total > 0 {
             diskUsedFraction = min(1, max(0, 1 - Double(free) / Double(total)))
         }
-        breakdown = Self.rows.map { row in
-            let bytes = engine.state.perTargetBytesFreed[row.id] ?? 0
-            return BreakdownRow(id: row.id, name: row.name, symbol: row.symbol,
-                                rule: row.rule, freed: bytes > 0 ? Format.bytes(bytes) : "—")
+        let perTarget = Self.rows.map { engine.state.perTargetBytesFreed[$0.id] ?? 0 }
+        let largest = max(1, perTarget.max() ?? 0)
+        breakdown = zip(Self.rows, perTarget).map { row, bytes in
+            BreakdownRow(id: row.id, name: row.name, rule: row.rule,
+                         freed: bytes > 0 ? Format.bytes(bytes) : "—",
+                         bytes: bytes, share: Double(bytes) / Double(largest))
         }
+        freshStartEnabled = FreshStart.isEnabled
+        macOSReopensApps = FreshStart.macOSReopensApps
+        automaticEnabled = engine.automaticEnabled
+        history = Self.days(from: engine.state.daily ?? [:])
         sweepCount = engine.state.sweepCount
         launchAtLogin = LoginItem.isRegistered
         isInApplicationsFolder = LoginItem.isInApplicationsFolder
@@ -79,12 +105,16 @@ final class SetupModel: ObservableObject {
         if let last = engine.state.lastSweep {
             let formatter = RelativeDateTimeFormatter()
             formatter.locale = Locale(identifier: "en_US")
-            formatter.unitsStyle = .full
-            let when = formatter.localizedString(for: last, relativeTo: Date())
+            formatter.unitsStyle = .short
+            // Under a minute the formatter says "in 0 sec." — a sweep that
+            // just finished reads better as what it is.
+            let when = Date().timeIntervalSince(last) < 60
+                ? "just now"
+                : formatter.localizedString(for: last, relativeTo: Date())
             let freed = Format.bytes(engine.state.lastSweepBytesFreed)
             lastSweepDescription = engine.state.lastSweepBytesFreed > 0
-                ? "Last sweep \(when): \(freed) freed."
-                : "Last sweep \(when): nothing to clear."
+                ? "last sweep \(when) \u{00B7} \(freed) freed"
+                : "last sweep \(when) \u{00B7} nothing to clear"
         } else {
             lastSweepDescription = nil
         }
@@ -157,6 +187,30 @@ final class SetupModel: ObservableObject {
             self.refresh()
             self.measureTemporaryFiles()
         }
+    }
+
+    /// Every day of the kept span, gaps included, so the chart's x axis is time.
+    private static func days(from records: [String: DayRecord]) -> [DayPoint] {
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: Date())
+        return (0..<History.keptDays).reversed().compactMap { back in
+            guard let date = calendar.date(byAdding: .day, value: -back, to: today) else { return nil }
+            let record = records[History.key(for: date)]
+            return DayPoint(date: date, free: record?.free, freed: record?.freed ?? 0)
+        }
+    }
+
+    func setAutomaticEnabled(_ enabled: Bool) {
+        engine.setAutomaticEnabled(enabled)
+        automaticEnabled = enabled
+    }
+
+    func setFreshStart(_ enabled: Bool) {
+        FreshStart.isEnabled = enabled
+        freshStartEnabled = FreshStart.isEnabled
+        macOSReopensApps = FreshStart.macOSReopensApps
+        automaticEnabled = engine.automaticEnabled
+        history = Self.days(from: engine.state.daily ?? [:])
     }
 
     func setLaunchAtLogin(_ enabled: Bool) {

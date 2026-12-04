@@ -1,7 +1,13 @@
 {
-  "fill" : {
-    "automatic-gradient" : "srgb:1.00000,1.00000,1.00000,1.00000"
-  },
+  "fill-specializations" : [
+    {
+      "value" : "system-light"
+    },
+    {
+      "appearance" : "dark",
+      "value" : "system-dark"
+    }
+  ],
   "groups" : [
     {
       "layers" : [
@@ -9,7 +15,7 @@
           "fill-specializations" : [
             {
               "value" : {
-                "automatic-gradient" : "srgb:0.87069,0.00000,0.13089,1.00000"
+                "automatic-gradient" : "srgb:0.87059,0.00000,0.12941,1.00000"
               }
             },
             {
@@ -19,10 +25,11 @@
               }
             }
           ],
+          "hidden" : false,
           "image-name" : "schild.png",
           "name" : "schild",
           "position" : {
-            "scale" : 0.2,
+            "scale" : 0.15,
             "translation-in-points" : [
               0,
               0
@@ -36,7 +43,7 @@
       },
       "translucency" : {
         "enabled" : true,
-        "value" : 0.5
+        "value" : 0.3
       }
     }
   ],

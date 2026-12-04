@@ -7,6 +7,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     private let engine = SweepEngine()
     private var model: SetupModel!
     private var window: NSWindow?
+    private var freshStartTimer: Timer?
 
     private let hasCompletedSetupKey = "wooosh.hasSeenSetup"
 
@@ -24,6 +25,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         model.refresh()
 
         LoginItem.register()
+        startFreshStart()
 
         // Show the window when there is something for the user to do, or the
         // very first time so a fresh install is never a silent no-op.
@@ -55,6 +57,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         false
     }
 
+    // MARK: - Fresh start
+
+    /// Re-applies the setting on a short cycle and whenever the Mac wakes or is
+    /// about to log out. Ticking the box in the restart dialog writes the old
+    /// value back, so a single write at launch would not hold.
+    private func startFreshStart() {
+        FreshStart.enforce()
+        freshStartTimer = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in
+            FreshStart.enforce()
+            self?.model.refresh()
+        }
+        freshStartTimer?.tolerance = 60
+        let center = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.didWakeNotification, NSWorkspace.willPowerOffNotification] {
+            center.addObserver(forName: name, object: nil, queue: .main) { _ in
+                FreshStart.enforce()
+            }
+        }
+    }
+
     // MARK: - Window
 
     /// An `.accessory` app is not allowed to pull focus, so simply ordering the
@@ -83,12 +105,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         }
 
         let hosting = NSHostingController(rootView: SetupView(model: model))
+        // Resizable, but never smaller than the content needs.
+        hosting.sizingOptions = [.minSize]
         let window = NSWindow(contentViewController: hosting)
         window.title = "Wooosh"
-        window.styleMask = [.titled, .closable, .miniaturizable, .fullSizeContentView]
+        window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+        window.setContentSize(NSSize(width: 700, height: 860))
         window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        // One look, regardless of the system appearance: black, like a terminal.
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.backgroundColor = .black
+        window.isMovableByWindowBackground = true
         window.isReleasedWhenClosed = false
         window.center()
+        // Remembers size and place from one opening to the next.
+        window.setFrameAutosaveName("Wooosh")
         window.delegate = self
 
         self.window = window

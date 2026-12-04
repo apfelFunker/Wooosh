@@ -240,6 +240,12 @@ enum Volume {
         return values?.volumeAvailableCapacityForImportantUsage
     }
 
+    /// The name Finder shows for the volume the home folder lives on.
+    static var name: String? {
+        let url = URL(fileURLWithPath: NSHomeDirectory())
+        return (try? url.resourceValues(forKeys: [.volumeLocalizedNameKey]))?.volumeLocalizedName
+    }
+
     static func totalBytes() -> Int64? {
         let url = URL(fileURLWithPath: NSHomeDirectory())
         let values = try? url.resourceValues(forKeys: [.volumeTotalCapacityKey])

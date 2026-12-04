@@ -25,7 +25,8 @@ DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$DIR"
 
 TEAM_ID="${DEVELOPMENT_TEAM:-}"
-NOTARY_PROFILE="wooosh-notary"
+# NOTARY_PROFILE=none skips notarising, for a quick signed build to try out.
+NOTARY_PROFILE="${NOTARY_PROFILE:-wooosh-notary}"
 
 if [ -z "$TEAM_ID" ]; then
 	cat >&2 <<'EOF'
@@ -105,29 +106,35 @@ case "$SIGNATURE" in
 	*) echo "Hardened runtime missing — notarising would fail." >&2; exit 1 ;;
 esac
 
-echo "==> Packing"
-ditto -c -k --sequesterRsrc --keepParent "$APP" "$ZIP"
+# --- Notarising --------------------------------------------------------------
+#
+# Two rounds. The app goes first, packed in a zip, so its ticket can be stapled
+# to it before it goes into the disk image. Then the image goes, so that it
+# carries a ticket of its own and opens without a word from Gatekeeper.
 
-# What a download hands you: the app, and the folder it belongs in. Nothing
-# more is needed, and nothing more can go wrong.
-echo "==> Building the disk image"
-STAGE="$(mktemp -d)"
-cp -R "$APP" "$STAGE/Wooosh.app"
-ln -s /Applications "$STAGE/Applications"
-rm -f "$DMG"
-hdiutil create -volname "Wooosh $VERSION" -srcfolder "$STAGE" -ov -format UDZO "$DMG" >/dev/null
-rm -rf "$STAGE"
+notarise() {
+	local file="$1" log="$2"
+	echo "==> Notarising $(basename "$file") (usually 1 to 5 minutes)"
+	if ! xcrun notarytool submit "$file" \
+		--keychain-profile "$NOTARY_PROFILE" \
+		--wait 2>&1 | tee "$log"; then
+		echo "Notarising failed — see $log" >&2
+		return 1
+	fi
+	if ! grep -q "status: Accepted" "$log"; then
+		echo "Notarising was not accepted. Details:" >&2
+		local submission
+		submission=$(grep -m1 "id:" "$log" | awk '{print $2}')
+		[ -n "$submission" ] && xcrun notarytool log "$submission" \
+			--keychain-profile "$NOTARY_PROFILE" >&2
+		return 1
+	fi
+}
 
-# An image that is not signed itself is stopped by Gatekeeper when it opens —
-# even when the app inside is notarised. So the image is signed as well.
-echo "==> Signing the image"
-codesign --force --timestamp --sign "Developer ID Application" "$DMG"
-codesign -dv --verbose=2 "$DMG" 2>&1 | grep -E "^Authority=Developer ID|^TeamIdentifier"
-
-# --- Notarisierung -----------------------------------------------------------
-
+HAVE_NOTARY=1
 if ! xcrun notarytool history --keychain-profile "$NOTARY_PROFILE" >/dev/null 2>&1; then
-	cat >&2 <<EOF
+	HAVE_NOTARY=0
+	cat >&2 <<NOTE
 
 ──────────────────────────────────────────────────────────────────────
   Notarising skipped — no credentials stored
@@ -143,42 +150,52 @@ if ! xcrun notarytool history --keychain-profile "$NOTARY_PROFILE" >/dev/null 2>
   Then run this script again.
 ──────────────────────────────────────────────────────────────────────
 
-EOF
-	echo "Done (not notarised): $DMG"
-	shasum -a 256 "$DMG"
-	exit 0
+NOTE
 fi
 
-echo "==> Notarising (usually 1 to 5 minutes)"
-if ! xcrun notarytool submit "$DMG" \
-	--keychain-profile "$NOTARY_PROFILE" \
-	--wait 2>&1 | tee .build/notary.log; then
-	echo "Notarising failed — see .build/notary.log" >&2
-	exit 1
-fi
-
-if ! grep -q "status: Accepted" .build/notary.log; then
-	echo "Notarising was not accepted. Details:" >&2
-	SUBMISSION=$(grep -m1 "id:" .build/notary.log | awk '{print $2}')
-	[ -n "$SUBMISSION" ] && xcrun notarytool log "$SUBMISSION" \
-		--keychain-profile "$NOTARY_PROFILE" >&2
-	exit 1
-fi
-
-# The ticket is stapled to app and image, so both start at once even offline.
-# Then pack again — the old zip still holds the app without its ticket.
-echo "==> Stapling the ticket"
-xcrun stapler staple "$APP"
-xcrun stapler staple "$DMG"
-rm -f "$ZIP"
+echo "==> Packing"
 ditto -c -k --sequesterRsrc --keepParent "$APP" "$ZIP"
 
+if [ "$HAVE_NOTARY" = 1 ]; then
+	notarise "$ZIP" .build/notary-app.log
+	echo "==> Stapling the ticket to the app"
+	xcrun stapler staple "$APP"
+	# Pack again — the first zip still holds the app without its ticket.
+	rm -f "$ZIP"
+	ditto -c -k --sequesterRsrc --keepParent "$APP" "$ZIP"
+fi
+
+# What a download hands you: the app, and the folder it belongs in. Nothing
+# more is needed, and nothing more can go wrong.
+echo "==> Building the disk image"
+STAGE="$(mktemp -d)"
+cp -R "$APP" "$STAGE/Wooosh.app"
+ln -s /Applications "$STAGE/Applications"
+rm -f "$DMG"
+hdiutil create -volname "Wooosh $VERSION" -srcfolder "$STAGE" -ov -format UDZO "$DMG" >/dev/null
+rm -rf "$STAGE"
+
+# A signature on the image is welcome but not always possible: codesign(1)
+# cannot see a Developer ID identity that Xcode keeps in the data protection
+# keychain (see the README). The image is notarised either way, and the app
+# inside carries its own stapled ticket.
+echo "==> Signing the image"
+if codesign --force --timestamp --sign "Developer ID Application" "$DMG" 2>/dev/null; then
+	codesign -dv --verbose=2 "$DMG" 2>&1 | grep -E "^Authority=Developer ID|^TeamIdentifier"
+else
+	echo "    codesign cannot reach the Developer ID identity — the image stays unsigned"
+fi
+
+if [ "$HAVE_NOTARY" = 1 ]; then
+	notarise "$DMG" .build/notary-dmg.log
+	echo "==> Stapling the ticket to the image"
+	xcrun stapler staple "$DMG"
+fi
+
 echo "==> Gatekeeper's verdict"
-spctl -a -vv "$APP" 2>&1 | tail -3
-# For an image, Gatekeeper judges by other rules than for an app.
-spctl -a -t open --context context:primary-signature -vv "$DMG" 2>&1 | tail -2
-xcrun stapler validate "$APP"
-xcrun stapler validate "$DMG"
+spctl -a -vv "$APP" 2>&1 | tail -3 || true
+xcrun stapler validate "$APP" || true
+xcrun stapler validate "$DMG" || true
 
 echo ""
 echo "Done: $DMG"

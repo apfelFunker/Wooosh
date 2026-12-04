@@ -74,6 +74,20 @@ struct State: Codable {
     var lastSweep: Date?
     var lastSweepBytesFreed: Int64 = 0
     var perTargetBytesFreed: [String: Int64] = [:]
+    /// Free space and freed bytes per day, for the chart. Optional so a state
+    /// file from before 2.5 still decodes; `nil` means "not rebuilt yet".
+    var daily: [String: DayRecord]?
+
+    /// Notes a reading for today: the free space now, and what was just freed.
+    mutating func note(free: Int64?, freed: Int64, at date: Date = Date()) {
+        var days = daily ?? [:]
+        let key = History.key(for: date)
+        var day = days[key] ?? DayRecord()
+        if let free { day.free = free }
+        day.freed += max(0, freed)
+        days[key] = day
+        daily = History.trimmed(days, now: date)
+    }
 
     static func load() -> State {
         let decoder = JSONDecoder()

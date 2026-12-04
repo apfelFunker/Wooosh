@@ -34,7 +34,38 @@ final class SweepEngine {
         self.config = Config.load()
         self.sweeper = Sweeper(config: config)
         self.state = State.load()
+        self.automaticEnabled = config.enabled
         Log.shared.verbose = config.verboseLogging
+
+        if state.daily == nil {
+            state.daily = History.rebuild(fromLog: Log.shared.fileURL)
+            state.note(free: Volume.availableBytes(), freed: 0)
+            state.save()
+            Log.shared.info("History rebuilt from the log: \(state.daily?.count ?? 0) days")
+        }
+    }
+
+    /// Whether the automatic sweeps run. Mirrors `config.enabled` for the main
+    /// queue; the config itself is only touched on the engine queue.
+    private(set) var automaticEnabled: Bool
+
+    /// Turns the automatic sweeps on or off and keeps the choice in
+    /// config.json, so it holds across restarts like every other setting.
+    func setAutomaticEnabled(_ enabled: Bool) {
+        automaticEnabled = enabled
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.config.enabled = enabled
+            self.sweeper = Sweeper(config: self.config)
+            do {
+                try self.config.save()
+            } catch {
+                Log.shared.warn("config.json could not be written: \(error.localizedDescription)")
+            }
+            Log.shared.info(enabled ? "Automatic sweeps on" : "Automatic sweeps off")
+            if enabled { self.performSweep(reason: "turned on") }
+            DispatchQueue.main.async { self.onChange?() }
+        }
     }
 
     func start() {
@@ -194,6 +225,8 @@ final class SweepEngine {
 
     @discardableResult
     private func performSweep(reason: String) -> SweepResult {
+        // Turned off: not a sweep, so it is neither logged nor counted.
+        guard config.enabled else { return SweepResult() }
         Log.shared.debug("Sweep triggered: \(reason)")
         let before = Volume.availableBytes()
         let result = sweeper.sweep()
@@ -220,6 +253,7 @@ final class SweepEngine {
                 state.perTargetBytesFreed[id, default: 0] += bytes
             }
         }
+        state.note(free: Volume.availableBytes(), freed: config.dryRun ? 0 : result.bytesFreed)
         state.save()
     }
 }

@@ -7,7 +7,9 @@ Wooosh is a background macOS app that clears selected system caches through a sa
 
 The cleanup engine targets configured system-service caches and regenerable development files. It checks candidate paths, age and open file handles before deleting them.
 
-<img src="./docs/assets/sweep.png" width="830" alt="One sweep by Wooosh: 34.01 GB freed across 1347 items in 1.8 seconds, free space from 176.52 GB to 210.53 GB">
+Fresh start keeps macOS from reopening every app that was running at shutdown, hidden ones included, along with all of their windows.
+
+<img src="./docs/assets/window.jpg" width="830" alt="The Wooosh window: disk usage, a day-by-day chart of free space with what Wooosh cleared, the automatic cleanup targets with what each has freed, switches for automatic sweeps and fresh start, and the temporary-files cleanup">
 
 ## Get started
 
@@ -19,8 +21,8 @@ The cleanup engine targets configured system-service caches and regenerable deve
 
 ### Installation
 
-1. Download the current `Wooosh-x.y.z.zip` from [Releases](../../releases)
-2. Unpack it and **drag Wooosh.app into your Applications folder**
+1. Download the current `Wooosh-x.y.z.dmg` from [Releases](../../releases)
+2. Open it and **drag Wooosh.app into your Applications folder**
 3. Open it and follow the permission setup window.
 
 On its first start, Wooosh registers itself as a login item. Removing the app also removes its login-item registration.
@@ -50,7 +52,7 @@ cd Wooosh
 
 Supply your own Apple Developer team ID. The Xcode project is generated from `project.yml` and is not checked in.
 
-The release script archives the app, exports it with Developer ID signing and hardened runtime, creates ZIP and DMG packages, and attempts notarization using a local keychain profile.
+The release script archives the app, exports it with Developer ID signing and hardened runtime, notarizes it and staples the ticket, then builds a DMG around it and notarizes and staples that too, using a local keychain profile. `NOTARY_PROFILE=none` skips notarization for a quick signed build to try out; the DMG stays unsigned when `codesign` cannot reach the Developer ID identity Xcode manages, and is notarized either way.
 
 #### Credentials for notarising
 
@@ -69,7 +71,9 @@ The script archives with automatic signing and applies Developer ID signing duri
 
 ## Usage
 
-Wooosh runs in the background after setup. Use its setup window to resolve permissions or request temporary-file cleanup.
+Wooosh runs in the background after setup. Open the app again to show its window: it resolves permissions, requests temporary-file cleanup and has a switch for each core feature, automatic sweeps and fresh start.
+
+The chart at the top shows free space day by day, with a green mark on the days Wooosh cleared something; pointing at a day gives its numbers. Its first days are rebuilt from the log.
 
 ### Cleanup targets
 
@@ -113,10 +117,13 @@ Optional. `~/Library/Application Support/Wooosh/config.json`
 
 Log: `~/Library/Logs/Wooosh/wooosh.log`
 
+Fresh start is on by default. macOS keeps “Reopen windows when logging back in” per machine in `~/Library/Preferences/ByHost/com.apple.loginwindow.<UUID>.plist`. Wooosh sets `TALLogoutSavesState` and `LoginwindowLaunchesRelaunchApps` there to `false` at launch, every five minutes and on wake, because ticking the box in the restart dialog once writes `true` back. Nothing is locked or deleted; switching it off removes both keys, which is the state a Mac ships in. Apps added as login items still open.
+
 ## Next steps
 
 - [Cleanup targets](Wooosh/Sources/Engine/Targets.swift)
 - [Safety gate](Wooosh/Sources/Engine/SafetyGate.swift)
+- [Fresh start](Wooosh/Sources/App/FreshStart.swift)
 - [Build script](Wooosh/build-release.sh)
 
 ## Contributing
