@@ -226,6 +226,9 @@ struct SetupView: View {
 
     private var runningSummary: some View {
         VStack(alignment: .leading, spacing: 28) {
+            if !model.stuckDownloads.isEmpty {
+                stuckSection
+            }
             automaticSection
             freshStartSection
             temporarySection
@@ -269,6 +272,35 @@ struct SetupView: View {
             }
         }
         .animation(.easeOut(duration: 0.2), value: model.automaticEnabled)
+    }
+
+    /// Downloads that keep failing. Shown only while there is one.
+    private var stuckSection: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            SectionTitle("icloud download stuck", trailing: nil)
+                .padding(.bottom, 8)
+            ForEach(model.stuckDownloads) { row in
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 0) {
+                        Text("\u{25A0} ").foregroundStyle(Theme.red)
+                        Text(row.name).foregroundStyle(Theme.fg).lineLimit(1).truncationMode(.middle)
+                        Spacer(minLength: 12)
+                        Text(row.size).foregroundStyle(Theme.red).monospacedDigit()
+                    }
+                    Branch("in \(row.folder) \u{2014} \(row.detail)")
+                        .padding(.bottom, 8)
+                    HStack(spacing: 14) {
+                        ActionButton("Keep in iCloud Only", prominent: true) {
+                            model.keepInCloudOnly(row)
+                        }
+                        .disabled(!row.canStop || model.stopActions[row.id] == .running)
+                        ActionStatus(state: model.stopActions[row.id] ?? .idle, running: "stopping")
+                    }
+                    .padding(.leading, 18)
+                }
+                .padding(.vertical, 5)
+            }
+        }
     }
 
     private var freshStartSection: some View {

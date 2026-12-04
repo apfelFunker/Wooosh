@@ -19,7 +19,10 @@ final class Sweeper {
     /// Runs one full pass. `only` restricts the pass to a single target, which
     /// is what the filesystem watcher uses.
     @discardableResult
-    func sweep(only targetID: String? = nil) -> SweepResult {
+    ///
+    /// `transferCopiesAfter` shortens the wait for iCloud's transfer copies,
+    /// for the moment right after a download was given up.
+    func sweep(only targetID: String? = nil, transferCopiesAfter: TimeInterval? = nil) -> SweepResult {
         var result = SweepResult()
         let started = Date()
 
@@ -52,6 +55,11 @@ final class Sweeper {
         let deadline = SweepClock.now + config.maxSweepSeconds
         let now = Date()
 
+        let underPressure = Volume.isRunningLow
+        if underPressure, let free = Volume.availableBytes() {
+            Log.shared.info("Low on space (\(Format.bytes(free)) free) \u{2014} transfer copies go after 10 min")
+        }
+
         for (target, enabled) in config.resolvedTargets() {
             if let targetID, target.id != targetID { continue }
             guard enabled else { continue }
@@ -66,7 +74,14 @@ final class Sweeper {
                 break
             }
 
-            let freed = sweep(target: target, openFiles: openFiles, now: now,
+            var effective = target
+            if underPressure, let shorter = target.minimumAgeUnderPressure {
+                effective.minimumAge = min(target.minimumAge, shorter)
+            }
+            if let cap = transferCopiesAfter, target.id.hasPrefix("cloudkit.bird") {
+                effective.minimumAge = min(effective.minimumAge, cap)
+            }
+            let freed = sweep(target: effective, openFiles: openFiles, now: now,
                               deadline: deadline, result: &result)
             if freed > 0 {
                 result.perTarget[target.id] = freed
@@ -130,7 +145,14 @@ final class Sweeper {
         // instead of silently reporting a clean sweep.
         if containers.isEmpty {
             let prefix = Glob.stablePrefix(of: pattern)
-            Log.shared.warn("\(target.id): no matches for \(target.containerGlob) \u{2014} \(prefix): \(Glob.probe(prefix))")
+            let verdict = Glob.probe(prefix)
+            // Readable and simply empty: the cache has nothing of this kind
+            // right now, which for partial transfers is the normal case.
+            if verdict.hasPrefix("readable") {
+                Log.shared.debug("\(target.id): nothing matches \(target.containerGlob)")
+                return 0
+            }
+            Log.shared.warn("\(target.id): no matches for \(target.containerGlob) \u{2014} \(prefix): \(verdict)")
             return 0
         }
 
@@ -156,12 +178,26 @@ final class Sweeper {
                 continue
             }
 
+            let superseded = target.dropsSupersededCopies
+                ? Self.supersededCopies(among: children)
+                : []
+            if !superseded.isEmpty {
+                Log.shared.info("\(target.displayName): \(superseded.count) copies left behind by earlier attempts")
+            }
+
             for child in children {
                 if SweepClock.now > deadline { return freedForTarget }
 
+                // A copy an earlier attempt left behind is dead the moment a
+                // newer one exists. The short floor only rides out the instant
+                // between the newer copy appearing and the older being dropped.
+                let minimumAge = superseded.contains(child)
+                    ? min(target.minimumAge, Self.supersededFloor)
+                    : target.minimumAge
+
                 if let rejection = SafetyGate.validateChild(
                     child,
-                    minimumAge: target.minimumAge,
+                    minimumAge: minimumAge,
                     now: now,
                     openPaths: openFiles,
                     containerDeviceID: deviceID
@@ -197,6 +233,33 @@ final class Sweeper {
         }
 
         return freedForTarget
+    }
+
+    /// How long a superseded copy must sit untouched before it goes.
+    static let supersededFloor: TimeInterval = 60
+
+    /// Every child whose signature — the part of its name after the first dot
+    /// — also belongs to a newer child. The newest of each signature stays.
+    static func supersededCopies(among children: [URL]) -> Set<URL> {
+        var groups: [String: [(url: URL, date: Date)]] = [:]
+        for child in children {
+            let name = child.lastPathComponent
+            guard let dot = name.firstIndex(of: "."), name.index(after: dot) < name.endIndex
+            else { continue }
+            let signature = String(name[name.index(after: dot)...])
+            guard signature.count >= 16 else { continue }
+            let values = try? child.resourceValues(
+                forKeys: [.contentModificationDateKey, .creationDateKey])
+            let date = [values?.contentModificationDate, values?.creationDate]
+                .compactMap { $0 }.max() ?? .distantFuture
+            groups[signature, default: []].append((child, date))
+        }
+        var result = Set<URL>()
+        for copies in groups.values where copies.count > 1 {
+            let newest = copies.max { $0.date < $1.date }!.url
+            for copy in copies where copy.url != newest { result.insert(copy.url) }
+        }
+        return result
     }
 
     /// On-disk size, which is what actually comes back as free space. Sparse and
@@ -244,6 +307,15 @@ enum Volume {
     static var name: String? {
         let url = URL(fileURLWithPath: NSHomeDirectory())
         return (try? url.resourceValues(forKeys: [.volumeLocalizedNameKey]))?.volumeLocalizedName
+    }
+
+    /// True when less than a tenth of the disk, or under 20 GB, is free —
+    /// the point where macOS starts to warn and a stalled download can fill
+    /// the rest within minutes.
+    static var isRunningLow: Bool {
+        guard let free = availableBytes() else { return false }
+        let floor = max(Int64(20_000_000_000), (totalBytes() ?? 0) / 10)
+        return free < floor
     }
 
     static func totalBytes() -> Int64? {

@@ -28,6 +28,20 @@ final class SetupModel: ObservableObject {
     /// Whether the automatic sweeps run.
     @Published private(set) var automaticEnabled: Bool = true
 
+    /// iCloud downloads that keep failing.
+    @Published private(set) var stuckDownloads: [StuckDownload] = []
+    @Published private(set) var stopActions: [String: ActionState] = [:]
+
+    struct StuckDownload: Identifiable {
+        let id: String
+        let name: String
+        let folder: String
+        let size: String
+        let detail: String
+        let canStop: Bool
+        let download: ICloudWatch.Download
+    }
+
     /// One entry per calendar day, oldest first, ending today.
     @Published private(set) var history: [DayPoint] = []
 
@@ -61,7 +75,8 @@ final class SetupModel: ObservableObject {
 
     /// The automatic targets, in the order the window lists them.
     private static let rows: [(id: String, name: String, rule: String)] = [
-        ("cloudkit.bird", "iCloud Drive copies", "transfer copies older than 2 h"),
+        ("cloudkit.bird", "iCloud Drive copies",
+         "transfer copies after 2 h, 10 min when space runs low; repeats of a failed download at once"),
         ("pasteboard.handoff", "Clipboard archives", "Universal Clipboard leftovers older than 1 h"),
         ("xcode.devicesupport", "Xcode device support", "OS versions unused for 60 days"),
         (SimulatorCleanup.id, "Orphaned simulators", "simulators whose runtime is gone"),
@@ -87,7 +102,12 @@ final class SetupModel: ObservableObject {
         if let free, let total, total > 0 {
             diskUsedFraction = min(1, max(0, 1 - Double(free) / Double(total)))
         }
-        let perTarget = Self.rows.map { engine.state.perTargetBytesFreed[$0.id] ?? 0 }
+        // The iCloud row counts its clones and partial transfers too.
+        let perTarget = Self.rows.map { row in
+            engine.state.perTargetBytesFreed
+                .filter { $0.key == row.id || $0.key.hasPrefix(row.id + ".") }
+                .values.reduce(0, +)
+        }
         let largest = max(1, perTarget.max() ?? 0)
         breakdown = zip(Self.rows, perTarget).map { row, bytes in
             BreakdownRow(id: row.id, name: row.name, rule: row.rule,
@@ -97,6 +117,19 @@ final class SetupModel: ObservableObject {
         freshStartEnabled = FreshStart.isEnabled
         macOSReopensApps = FreshStart.macOSReopensApps
         automaticEnabled = engine.automaticEnabled
+        stuckDownloads = engine.stuckDownloads.map { download in
+            var detail = "never finishes"
+            if let progress = download.progress { detail = "stops at \(progress)" }
+            if let error = download.error { detail += " (\(error))" }
+            detail += " \u{2014} every attempt leaves another copy"
+            if !download.requestedBy.isEmpty {
+                detail += ". Asked for by \(download.requestedBy.joined(separator: ", "))"
+            }
+            return StuckDownload(
+                id: download.key, name: download.displayName, folder: download.displayFolder,
+                size: Format.bytes(download.size), detail: detail,
+                canStop: download.url != nil, download: download)
+        }
         history = Self.days(from: engine.state.daily ?? [:])
         sweepCount = engine.state.sweepCount
         launchAtLogin = LoginItem.isRegistered
@@ -200,6 +233,15 @@ final class SetupModel: ObservableObject {
         }
     }
 
+    func keepInCloudOnly(_ row: StuckDownload) {
+        guard stopActions[row.id] != .running else { return }
+        stopActions[row.id] = .running
+        engine.keepInCloudOnly(row.download) { [weak self] ok in
+            self?.stopActions[row.id] = .done(ok ? "stays in iCloud only" : "could not be stopped \u{2014} see the log")
+            self?.refresh()
+        }
+    }
+
     func setAutomaticEnabled(_ enabled: Bool) {
         engine.setAutomaticEnabled(enabled)
         automaticEnabled = enabled
@@ -210,6 +252,19 @@ final class SetupModel: ObservableObject {
         freshStartEnabled = FreshStart.isEnabled
         macOSReopensApps = FreshStart.macOSReopensApps
         automaticEnabled = engine.automaticEnabled
+        stuckDownloads = engine.stuckDownloads.map { download in
+            var detail = "never finishes"
+            if let progress = download.progress { detail = "stops at \(progress)" }
+            if let error = download.error { detail += " (\(error))" }
+            detail += " \u{2014} every attempt leaves another copy"
+            if !download.requestedBy.isEmpty {
+                detail += ". Asked for by \(download.requestedBy.joined(separator: ", "))"
+            }
+            return StuckDownload(
+                id: download.key, name: download.displayName, folder: download.displayFolder,
+                size: Format.bytes(download.size), detail: detail,
+                canStop: download.url != nil, download: download)
+        }
         history = Self.days(from: engine.state.daily ?? [:])
     }
 

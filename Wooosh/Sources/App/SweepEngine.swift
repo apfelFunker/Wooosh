@@ -45,6 +45,11 @@ final class SweepEngine {
         }
     }
 
+    /// iCloud downloads that keep failing, as of the last check. Read and
+    /// written on the main queue only.
+    private(set) var stuckDownloads: [ICloudWatch.Download] = []
+    private var notifiedDownloads = Set<String>()
+
     /// Whether the automatic sweeps run. Mirrors `config.enabled` for the main
     /// queue; the config itself is only touched on the engine queue.
     private(set) var automaticEnabled: Bool
@@ -224,12 +229,12 @@ final class SweepEngine {
     // MARK: - Sweep
 
     @discardableResult
-    private func performSweep(reason: String) -> SweepResult {
+    private func performSweep(reason: String, transferCopiesAfter: TimeInterval? = nil) -> SweepResult {
         // Turned off: not a sweep, so it is neither logged nor counted.
         guard config.enabled else { return SweepResult() }
         Log.shared.debug("Sweep triggered: \(reason)")
         let before = Volume.availableBytes()
-        let result = sweeper.sweep()
+        let result = sweeper.sweep(transferCopiesAfter: transferCopiesAfter)
         guard !result.aborted else { return result }
 
         state.sweepCount += 1
@@ -240,8 +245,47 @@ final class SweepEngine {
         if result.bytesFreed > 0, let before, let after = Volume.availableBytes() {
             Log.shared.info("Free: \(Format.bytes(before)) -> \(Format.bytes(after))")
         }
+        checkICloudDownloads()
         DispatchQueue.main.async { [weak self] in self?.onChange?() }
         return result
+    }
+
+    /// Looks for iCloud downloads that keep failing. Runs after every sweep,
+    /// so at most every 90 seconds while bird is busy and every 15 minutes
+    /// otherwise. Each one is announced once.
+    private func checkICloudDownloads() {
+        let found = ICloudWatch.stuckDownloads(freeSpace: Volume.availableBytes())
+        for download in found where !notifiedDownloads.contains(download.key) {
+            notifiedDownloads.insert(download.key)
+            var line = "iCloud: \(download.displayFolder)/\(download.displayName) "
+                + "(\(Format.bytes(download.size))) keeps downloading"
+            if let progress = download.progress { line += " at \(progress)" }
+            if let error = download.error { line += " \u{2014} \(error)" }
+            if !download.requestedBy.isEmpty {
+                line += ", requested by \(download.requestedBy.joined(separator: ", "))"
+            }
+            Log.shared.warn(line)
+            Notifier.notifyStuckDownload(download)
+        }
+        DispatchQueue.main.async { [weak self] in self?.stuckDownloads = found }
+    }
+
+    /// Leaves a stuck download's item in iCloud only, then looks again.
+    func keepInCloudOnly(_ download: ICloudWatch.Download, completion: @escaping (Bool) -> Void) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            let ok = ICloudWatch.keepInCloudOnly(download)
+            DispatchQueue.main.async {
+                if ok { self.stuckDownloads.removeAll { $0.key == download.key } }
+                completion(ok)
+                self.onChange?()
+            }
+            // Give bird a moment to drop the transfer, then clear what it left:
+            // with the download given up, none of its staged copies is needed.
+            self.queue.asyncAfter(deadline: .now() + 20) { [weak self] in
+                self?.performSweep(reason: "download stopped", transferCopiesAfter: 60)
+            }
+        }
     }
 
     /// Adds a result to the running totals and saves them.

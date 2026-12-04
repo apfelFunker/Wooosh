@@ -53,14 +53,8 @@ struct Config: Codable {
             guard let hours = override?.minimumAgeHours else {
                 return (target, enabled)
             }
-            let adjusted = CleanupTarget(
-                id: target.id,
-                displayName: target.displayName,
-                containerGlob: target.containerGlob,
-                minimumAge: max(0, hours) * 3600,
-                requiresRoot: target.requiresRoot,
-                rationale: target.rationale
-            )
+            var adjusted = target
+            adjusted.minimumAge = max(0, hours) * 3600
             return (adjusted, enabled)
         }
     }

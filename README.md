@@ -81,11 +81,17 @@ The engine targets system-service caches and regenerable development files:
 
 | Target | Minimum age | Scope |
 | --- | --- | --- |
-| `cloudkit.bird` | 2 hours | iCloud Drive transfer staging |
+| `cloudkit.bird` | 2 hours; 10 minutes when space runs low; at once for repeat copies | iCloud Drive transfer staging |
+| `cloudkit.bird.clones` | 2 hours; 10 minutes when space runs low | Clones the transfer layer makes of staged files |
+| `cloudkit.bird.partial` | 2 hours; 10 minutes when space runs low | Chunks of abandoned transfers |
 | `pasteboard.handoff` | 1 hour | Universal Clipboard archives |
 | `xcode.devicesupport` | 60 days | Device support files |
 | `simulators.unavailable` | Not applicable | Simulators whose runtime is unavailable |
 | `iconservices` | 7 days | System icon cache; disabled by default because it requires root |
+
+Space runs low when less than a tenth of the disk, or under 20 GB, is free. A download that fails stages the whole item again on every attempt; when the same content is staged more than once, every copy but the newest goes in the next sweep.
+
+Wooosh also reads `brctl status` after every sweep. When an iCloud Drive download of a gigabyte or more keeps failing, or is bigger than the space left, it sends a notification and shows the item in the window, with the processes that asked for it and a **Keep in iCloud Only** button. Listing the inside of a package that is not downloaded, such as a Final Cut Pro library, makes iCloud fetch all of it, so a stray `find` over iCloud Drive is enough to start one.
 
 The **Clear Temporary Files** button requests cleanup of `$TMPDIR`. It leaves open and recently modified files alone and does not run on a timer.
 

@@ -45,6 +45,27 @@ enum Notifier {
         }
     }
 
+    /// An iCloud download that keeps failing and fills the disk with copies.
+    static func notifyStuckDownload(_ download: ICloudWatch.Download) {
+        let content = UNMutableNotificationContent()
+        content.title = "iCloud keeps downloading \u{201C}\(download.displayName)\u{201D}"
+        var body = "\(Format.bytes(download.size)) that never finishes"
+        if let error = download.error { body += " (\(error))" }
+        body += ". Every attempt leaves another copy on your disk. Click to keep it in iCloud only."
+        content.body = body
+        content.sound = .default
+
+        let request = UNNotificationRequest(
+            identifier: "wooosh.icloud.stuck." + download.key,
+            content: content,
+            trigger: nil)
+        UNUserNotificationCenter.current().add(request) { error in
+            if let error {
+                Log.shared.debug("Notification could not be delivered: \(error.localizedDescription)")
+            }
+        }
+    }
+
     static func clearAccessBlocked() {
         UNUserNotificationCenter.current()
             .removeDeliveredNotifications(withIdentifiers: [blockedIdentifier])

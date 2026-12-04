@@ -13,11 +13,18 @@ struct CleanupTarget {
     /// Glob over container directories. May contain `~` and `*`.
     let containerGlob: String
     /// A child is only eligible once nothing has touched it for this long.
-    let minimumAge: TimeInterval
+    var minimumAge: TimeInterval
     /// True for paths outside the user's home that a LaunchAgent cannot write.
     let requiresRoot: Bool
     /// Why this is safe to delete — surfaced in `--explain` and the log.
     let rationale: String
+    /// The shorter wait that applies while the disk is nearly full. A transfer
+    /// in flight is still protected by the open-file check.
+    var minimumAgeUnderPressure: TimeInterval? = nil
+    /// Children are named `<uuid>.<signature>`; when the same signature turns
+    /// up more than once, every copy but the newest is a leftover of an earlier
+    /// attempt and goes without waiting out `minimumAge`.
+    var dropsSupersededCopies: Bool = false
 
     var enabledByDefault: Bool { !requiresRoot }
 }
@@ -54,8 +61,39 @@ enum TargetCatalogue {
                 transfers and does not reliably clear them afterwards. The originals live \
                 in ~/Library/Mobile Documents and in iCloud; the staged copies are made \
                 again when needed. A known cause of hundreds of GB of "System Data". \
-                Owned by the system daemon, not by an app.
-                """
+                Owned by the system daemon, not by an app. A download that keeps \
+                failing stages the whole file again on every attempt, so older copies \
+                of the same content go at once.
+                """,
+            minimumAgeUnderPressure: 10 * 60,
+            dropsSupersededCopies: true
+        ),
+
+        CleanupTarget(
+            id: "cloudkit.bird.clones",
+            displayName: "iCloud Drive transfer clones (bird)",
+            containerGlob: "~/Library/Caches/CloudKit/com.apple.bird/*/MMCS/ClonedFiles",
+            minimumAge: 2 * 3600,
+            requiresRoot: false,
+            rationale: """
+                The transfer layer clones every staged file here before handing it \
+                on. A clone shares its blocks with the staged copy, so the space only \
+                comes back once both are gone.
+                """,
+            minimumAgeUnderPressure: 10 * 60
+        ),
+
+        CleanupTarget(
+            id: "cloudkit.bird.partial",
+            displayName: "iCloud Drive partial transfers (bird)",
+            containerGlob: "~/Library/Caches/CloudKit/com.apple.bird/*/MMCS/tmpm-*",
+            minimumAge: 2 * 3600,
+            requiresRoot: false,
+            rationale: """
+                Half-received chunks of transfers that were abandoned. A transfer \
+                that resumes fetches them again.
+                """,
+            minimumAgeUnderPressure: 10 * 60
         ),
 
         CleanupTarget(
